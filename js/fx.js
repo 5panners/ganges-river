@@ -136,7 +136,7 @@ export function waveCloth(mat, amp = .3) { const m = mat.clone(); m.onBeforeComp
   float fw=uv.x;transformed.z+=(sin(uv.x*6.5-time*6.+ph)*.6+sin(uv.x*11.-time*9.3+ph*2.)*.25)*fw*float(${amp});transformed.y+=sin(uv.x*5.-time*4.5+ph)*fw*float(${amp * .35});`); }; m.customProgramCacheKey = () => 'cloth' + amp; return m; }
 export function crowdMat() { const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8 }); m.onBeforeCompile = s => { s.uniforms.time = U.time; s.vertexShader = 'uniform float time;attribute float aMask;\n' + s.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
   #ifdef USE_INSTANCING_COLOR
-  vColor.xyz=mix(color,color*instanceColor,aMask);
+  vColor.xyz=mix(color.xyz,color.xyz*instanceColor.xyz,aMask);
   #endif`).replace('#include <begin_vertex>', `vec3 transformed=position;float ph=instanceMatrix[3].x*3.7+instanceMatrix[3].z*5.1;float sp=2.+fract(ph)*3.;transformed.y+=abs(sin(time*sp+ph))*.07*fract(ph*3.3);transformed.x+=sin(time*sp*.5+ph)*position.y*.045;transformed.z+=cos(time*sp*.7+ph)*position.y*.03;if(abs(position.x)>.24)transformed.y+=sin(time*sp*1.6+ph)*.14*step(1.,position.y);`); }; return m; }
 
 /* ---------- post: bloom pyramid + quarter-res light shafts ---------- */

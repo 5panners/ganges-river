@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { reflectLite, trackStatic, cullStatic, makeMaterials, U, SUN, KEY, C, clamp, lerp } from './kit.js';
+import { reflectLite, trackStatic, cullStatic, makeMaterials, U, SUN, KEY, C, clamp, lerp, pack, trackDetail, sizeDetail, rigGroup } from './kit.js';
 import { makeSky, makeWater, FX, GradeShader, Post } from './fx.js';
 import { makeWorld } from './world.js';
 import { makeCourse, FINISH_Z } from './course.js';
@@ -29,7 +29,7 @@ await load(38, 'Raising temples along the ghats'); const world = makeWorld(scene
 await load(66, 'Mooring the boats'); const courses = [makeCourse(scene, M, fx, 1)]; await load(74, 'Waking the spirits'); courses.push(makeCourse(scene, M, fx, 2)); let course = courses[0], level = 0;
 const water = makeWater(mobile ? [448, 448] : [768, 768]); water.material.uniforms.color.value.copy(FOG); scene.add(water);
 water.camera.layers.enable(2);
-{ const before = new Set(courses.map(c => c.root)); scene.updateMatrixWorld(true); const statics = scene.children.filter(o => o.isMesh && o !== water && o !== sky && !o.geometry.isInstancedBufferGeometry && o.material.isMeshStandardMaterial && (!o.isInstancedMesh || o.boundingSphere)); statics.forEach(trackStatic); scene.children.slice().forEach(o => { if (o !== water && o !== sky) reflectLite(o, before.has(o) ? .14 : .25); }); }
+{ const before = new Set(courses.map(c => c.root)); scene.updateMatrixWorld(true); const statics = scene.children.filter(o => o.isMesh && o !== water && o !== sky && !o.geometry.isInstancedBufferGeometry && o.material.isMeshStandardMaterial && (!o.isInstancedMesh || o.boundingSphere)); statics.forEach(trackStatic); courses.forEach(c => rigGroup(c.root)); { const A = new THREE.Group(); world.animals.forEach(o => A.add(o)); scene.add(A); rigGroup(A, 150, .17); } scene.children.slice().forEach(o => { if (o !== water && o !== sky) reflectLite(o, before.has(o) ? .14 : .45); }); const los = trackDetail(scene, new Set([water, sky])); scene.traverse(o => o.isMesh && o !== water && o !== sky && pack(o.geometry)); los.forEach(pack); }
 await load(82, 'Dressing the racers');
 const MOOD = [ // golden hour, moonlit night
   { fog: C('#d08a86').multiplyScalar(.85), dens: .0036, key: '#ffe0b8', ki: 3.7, fill: '#ff8f6b', fi: .75, rim: '#ffab5e', ri: 1.5, sky: '#a9b8ff', gnd: '#a8583a', hi: .55, env: .62, win: 1.5 },
@@ -47,9 +47,10 @@ function resize() { dirty = true; }
 function applySize() { dirty = false; if (innerWidth !== W || innerHeight !== H) { W = innerWidth; H = innerHeight; if (!W || !H) return; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); } const w = Math.max(2, Math.round(W * dpr * quality / 2) * 2), h = Math.max(2, Math.round(H * dpr * quality / 2) * 2); const sm = mobile || W * H * dpr * dpr > 2.6e6 ? 2 : 4; if (rt.samples !== sm) { rt.samples = sm; rt.dispose(); } rt.setSize(w, h); post.setSize(w, h); }
 // Lower the internal resolution only when frames really arrive late, raise it again when there is room,
 // and remember the level that failed so it does not bounce back and forth.
-let ft = 0, fn = 0, hold = 0, cap = 2, capT = 0;
+// If a lower resolution does not make frames faster, something else is the limit (such as a power-saving frame cap): go back to sharp.
+let ft = 0, fn = 0, hold = 0, cap = 2, capT = 0, probe = null;
 function adapt(dt) { if (document.visibilityState !== 'visible' || dt > .09) return; ft += dt * 1000; fn++; hold -= dt; capT -= dt; if (fn < 45) return; const frame = ft / fn; ft = fn = 0; if (hold > 0) return; let q = quality;
-  if (frame > 18.4) { cap = quality; capT = 30; q = Math.max(.5, quality * clamp(Math.sqrt(15.5 / frame), .8, .94)); hold = .8; } else if (quality < 1 && frame < 17.3) { q = Math.min(1, quality * 1.08); if (capT > 0 && q >= cap - .01) q = quality; hold = 2; } if (Math.abs(q - quality) > .005) { quality = q; dirty = true; } }
+  if (frame > 18.4 && (probe ||= { q: quality, f: frame }) && quality < probe.q * .78 && frame > probe.f * .9) { q = probe.q; probe = null; hold = 25; cap = 2; } else if (frame > 18.4) { cap = quality; capT = 30; q = Math.max(.5, quality * clamp(Math.sqrt(15.5 / frame), .8, .94)); hold = .8; } else if (frame < 17.3 && (probe = null, quality < 1)) { q = Math.min(1, quality * 1.08); if (capT > 0 && q >= cap - .01) q = quality; hold = 2; } if (Math.abs(q - quality) > .005) { quality = q; dirty = true; } }
 addEventListener('resize', resize); applySize();
 const cams = [0, 1].map(() => { const c = new THREE.PerspectiveCamera(60, 1, .2, 900); c.layers.enable(1); c.userData = { yaw: 0, pitch: 0, look: new THREE.Vector3(), shake: 0, init: true }; return c; });
 
@@ -240,8 +241,8 @@ function renderView(cam, x, w, vi, focus) {
   const near = course.near || (course.near = course.P.filter(p => p.type !== 'ground' && p.type !== 'beam')); near.sort((a, b) => Math.abs(a.z - focus.z + 8) - Math.abs(b.z - focus.z + 8)); let i = 0; foamV[i++].set(0, course.isl.z, 12.6, -10.9); for (const p of near) { if (i >= foamV.length) break; const round = p.round || p.type === 'boat', k = p.type === 'boat' ? 1.12 : 1; foamV[i++].set(p.x, p.z, p.hx * k, (round ? -1 : 1) * p.hz); }
   for (const q of strikes) if (!vi) { q.t = Math.max(0, q.t - .016); q.b.set(q.x || 0, q.y || 0, q.z || 0, q.t / .45); }
   cullStatic(cam, focus); fireLights(vi, focus);
-  // reflection first (its own small target), then shadows and the main image in one uninterrupted pass
-  renderer.shadowMap.autoUpdate = false; if (gfx.reflect) { water.updateMatrixWorld(); water.reflect(renderer, scene, cam); } renderer.shadowMap.needsUpdate = true;
+  // reflection first (its own small target); the shadow map is drawn with it, so both use the light meshes. Then the main image.
+  renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true; if (gfx.reflect) { sizeDetail(cam, true); water.updateMatrixWorld(); water.reflect(renderer, scene, cam); } sizeDetail(cam, false);
   renderer.setRenderTarget(rt); renderer.render(scene, cam);
   tmp.copy(cam.position).addScaledVector(SUN, 500).project(cam); const vis = tmp.z < 1 && tmp.z > -1 && SUN.dot(cam.getWorldDirection(D)) > 0 ? clamp(1.35 - Math.max(Math.abs(tmp.x), Math.abs(tmp.y)) * .55, 0, 1) : 0; gu[vi ? 'sunB' : 'sunA'].value.set(x + (tmp.x * .5 + .5) * w, tmp.y * .5 + .5, vis);
 }
